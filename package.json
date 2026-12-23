@@ -27,5 +27,8 @@
   "bugs": {
     "url": "https://github.com/bendrucker/git-log-parser/issues"
   },
-  "homepage": "https://github.com/bendrucker/git-log-parser"
+  "homepage": "https://github.com/bendrucker/git-log-parser",
+  "engines": {
+    "node": ">=22.12.0"
+  }
 }

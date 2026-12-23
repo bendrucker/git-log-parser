@@ -1,21 +1,28 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
-import childProcess from 'node:child_process';
+import { execFileSync, spawn as defaultSpawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
-import * as logParser from '../src/index.js';
+import logParser, { parse, fields } from '../src/index.js';
+import { parseStream } from '../src/parse.js';
 
 describe('git-log-parser', () => {
   const commits = [];
 
   before(() => {
     return new Promise((resolve, reject) => {
-      logParser.parse({
+      parse({
         _: ['--', './test/versioned/*']
       })
       .on('data', (data) => commits.push(data))
       .on('error', reject)
       .on('end', resolve);
     });
+  });
+
+  it('exposes named and default exports', () => {
+    assert.equal(logParser.parse, parse);
+    assert.equal(logParser.fields, fields);
+    assert.ok(fields.commit);
   });
 
   it('creates a stream of commit objects', () => {
@@ -29,7 +36,7 @@ describe('git-log-parser', () => {
 
   it('emits errors', () => {
     return new Promise((resolve, reject) => {
-      logParser.parse({
+      parse({
         _: 'causefailure'
       })
       .on('error', (err) => {
@@ -48,46 +55,39 @@ describe('git-log-parser', () => {
   });
 
   describe('when git output is cut inside a commit separator', () => {
-    const originalSpawn = childProcess.spawn;
     const cutCommits = [];
     let replayed = false;
-    let parser = logParser;
 
-    before(async () => {
-      // A pipe read can end anywhere, e.g. between ==END== and its newline.
-      childProcess.spawn = (command, args, options) => {
-        const child = originalSpawn.call(childProcess, command, args, options);
-        const output = childProcess.execFileSync(command, args, options).toString();
-        assert.ok(output.includes('==END==\n'));
-
-        const cut = output.indexOf('==END==\n') + '==END=='.length;
-        const stdout = new PassThrough();
-        stdout.write(output.slice(0, cut));
-        setTimeout(() => {
-          stdout.end(output.slice(cut));
-        }, 10);
-
-        child.stdout.resume();
-        child.stdout = stdout;
-        replayed = true;
-        return child;
-      };
-
-      // Cache-bust in case ../src/index.js bound spawn at module evaluation time.
-      parser = await import(`../src/index.js?cut-separator=${Date.now()}`);
-
+    before(() => {
       return new Promise((resolve, reject) => {
-        parser.parse({
-          _: ['--', './test/versioned/*']
-        })
+        const spawnWithCutOutput = (command, args, options) => {
+          // A pipe read can end anywhere, e.g. between ==END== and its newline.
+          const child = defaultSpawn(command, args, options);
+          const output = execFileSync(command, args, options).toString();
+          assert.ok(output.includes('==END==\n'));
+
+          const cut = output.indexOf('==END==\n') + '==END=='.length;
+          const stdout = new PassThrough();
+          stdout.write(output.slice(0, cut));
+          setTimeout(() => {
+            stdout.end(output.slice(cut));
+          }, 10);
+
+          child.stdout.resume();
+          child.stdout = stdout;
+          replayed = true;
+          return child;
+        };
+
+        parseStream(
+          { _: ['--', './test/versioned/*'] },
+          undefined,
+          spawnWithCutOutput
+        )
         .on('data', (data) => cutCommits.push(data))
         .on('error', reject)
         .on('end', resolve);
       });
-    });
-
-    after(() => {
-      childProcess.spawn = originalSpawn;
     });
 
     it('keeps every commit', () => {
