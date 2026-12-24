@@ -1,30 +1,17 @@
 import { spawn as defaultSpawn } from 'node:child_process';
-import through from 'through2';
-import split from 'split2';
-import traverse from 'traverse';
-import combine from 'stream-combiner2';
+import { Readable } from 'node:stream';
 import fwd from 'spawn-error-forwarder';
 import argvFormatter from 'argv-formatter';
 import * as fields from './fields.js';
+import { FIELD, parseRecord } from './record.js';
 
 const toArgv = argvFormatter.format;
 
-const END = '==END==';
-const FIELD = '==FIELD==';
+const END = '==END==\n';
 
 function format(fieldMap) {
   return fieldMap.map((field) => '%' + field.key)
     .join(FIELD) + END;
-}
-
-function trim() {
-  return through((chunk, enc, callback) => {
-    if (!chunk) {
-      callback();
-    } else {
-      callback(null, chunk);
-    }
-  });
 }
 
 function log(args, options, spawnImpl) {
@@ -34,24 +21,46 @@ function log(args, options, spawnImpl) {
 }
 
 function args(config, fieldMap) {
-  config.format = format(fieldMap);
-  return toArgv(config);
+  return toArgv({ ...config, format: format(fieldMap) });
 }
 
-export function parseStream(config, options, spawnImpl = defaultSpawn) {
-  config = config || {};
+async function* parseCommits(source, fieldMap) {
+  let buffer = '';
+
+  for await (const chunk of source) {
+    buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+
+    let idx;
+    while ((idx = buffer.indexOf(END)) !== -1) {
+      const rawRecord = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + END.length);
+      if (rawRecord) {
+        yield parseRecord(rawRecord, fieldMap);
+      }
+    }
+  }
+
+  const tail = buffer.trim();
+  if (tail) {
+    yield parseRecord(tail, fieldMap);
+  }
+}
+
+export function parseStream(config = {}, options, spawnImpl = defaultSpawn) {
   const map = fields.map();
-  return combine.obj([
-    log(args(config, map), options, spawnImpl),
-    split(END + '\n'),
-    trim(),
-    through.obj((chunk, enc, callback) => {
-      const fieldValues = chunk.toString('utf8').split(FIELD);
-      callback(null, map.reduce((parsed, field, index) => {
-        const value = fieldValues[index];
-        traverse(parsed).set(field.path, field.type ? new field.type(value) : value);
-        return parsed;
-      }, {}));
-    })
-  ]);
+  const stdout = log(args(config, map), options, spawnImpl);
+  const out = Readable.from(parseCommits(stdout, map), { objectMode: true });
+
+  const onError = (err) => {
+    if (!out.destroyed) {
+      out.destroy(err);
+    }
+  };
+
+  stdout.on('error', onError);
+  out.once('close', () => {
+    stdout.off('error', onError);
+  });
+
+  return out;
 }

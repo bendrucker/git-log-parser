@@ -60,13 +60,16 @@ Get all commits from earlier than an hour ago and stream them to `stdout` as pre
 
 ```js
 import log from 'git-log-parser';
-import through2 from 'through2';
+import { Transform } from 'node:stream';
 
 log.parse({
   before: new Date(Date.now() - 60 * 60 * 1000)
 })
-.pipe(through2.obj(function (chunk, enc, callback) {
-  callback(null, JSON.stringify(chunk, undefined, 2));
+.pipe(new Transform({
+  objectMode: true,
+  transform(chunk, enc, callback) {
+    callback(null, JSON.stringify(chunk, undefined, 2));
+  }
 }))
 .pipe(process.stdout);
 ```
