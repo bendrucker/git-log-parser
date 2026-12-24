@@ -9,6 +9,8 @@ Run `git log` and return a stream of commit objects.
 $ npm install git-log-parser
 ```
 
+git-log-parser is an ES module and requires Node 22.12 or later.
+
 ## API
 
 #### `log.parse(config, options)` -> `Stream(commits)`
@@ -57,8 +59,8 @@ Commit objects contain the most frequently used commit information. However, the
 Get all commits from earlier than an hour ago and stream them to `stdout` as pretty-printed JSON
 
 ```js
-var log      = require('git-log-parser');
-var through2 = require('through2');
+import log from 'git-log-parser';
+import through2 from 'through2';
 
 log.parse({
   before: new Date(Date.now() - 60 * 60 * 1000)
